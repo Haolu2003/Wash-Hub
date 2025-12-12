@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -12,9 +12,9 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
 
-// 🎨 Hàm lấy màu theo trạng thái
+/* ================== STATUS CONFIG ================== */
+
 const getStatusColor = (status: string) => {
   switch (status) {
     case "Scheduled":
@@ -38,7 +38,6 @@ const getStatusColor = (status: string) => {
   }
 };
 
-// 🔸 Quy định trạng thái hợp lệ có thể chuyển
 const statusTransitions: Record<string, string[]> = {
   Scheduled: ["CheckedIn", "Cancelled"],
   CheckedIn: ["ServiceInProgress", "Cancelled"],
@@ -50,166 +49,99 @@ const statusTransitions: Record<string, string[]> = {
   Cancelled: [],
 };
 
+/* ================== COMPONENT ================== */
+
 export default function StaffTaskScreen() {
-  // 🧩 State chính
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
-  const [selectedBooking, setSelectedBooking] = useState<any>(null);
+  const [selectedTask, setSelectedTask] = useState<any>(null);
 
-  // ⚙️ Ref để tránh setState sau unmount
-  const isMounted = useRef(true);
-  const fetchingRef = useRef(false);
-
-  // 🟢 Fetch dữ liệu nhiệm vụ
+  /* ========== FETCH TASKS ========== */
   const fetchTasks = useCallback(async () => {
-    if (fetchingRef.current) return; // tránh gọi song song
-    fetchingRef.current = true;
-
     try {
       setLoading(true);
       const token = await AsyncStorage.getItem("accessToken");
-      if (!token) throw new Error("No token found");
 
-      const res = await fetch("https://wash-booking.onrender.com/api/v1/me/tasks", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const data = await res.json();
-      const taskArray = Array.isArray(data)
-        ? data
-        : Array.isArray(data.items)
-        ? data.items
-        : [];
-
-      const enriched = await Promise.all(
-        taskArray.map(async (task: any) => {
-          try {
-            const bookingRes = await fetch(
-              `https://wash-booking.onrender.com/api/v1/booking/${task.bookingId}`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            const bookingData = await bookingRes.json();
-
-            // 🔹 Lấy chi tiết bổ sung từ API booking
-            const firstDetail = bookingData.details?.[0] || {};
-            return {
-              ...task,
-              customerName: bookingData.customerName,
-              customerPhone: bookingData.customerPhone,
-              customerEmail: bookingData.customerEmail,
-              totalAmount: bookingData.totalAmount,
-              durationMinutes: firstDetail.durationMinutes,
-              bookingDatetime: bookingData.bookingDateTime,
-              bookingStatus: bookingData.status || "Unknown",
-            };
-          } catch {
-            return { ...task, bookingStatus: "Unknown" };
-          }
-        })
+      const res = await fetch(
+        "https://wash-booking.onrender.com/api/v1/me/tasks",
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
       );
 
-
-      // 🔸 Lọc chỉ các task đang hoạt động
-      const filtered = enriched
-        .filter((t) => !["Completed", "Cancelled"].includes(t.bookingStatus))
-        .sort(
-          (a, b) =>
-            new Date(b.bookingDatetime).getTime() -
-            new Date(a.bookingDatetime).getTime()
-        );
-
-      if (isMounted.current) {
-        setTasks(filtered);
-      }
+      const data = await res.json();
+      setTasks(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("Fetch tasks error:", err);
       Alert.alert("Error", "Cannot load tasks");
     } finally {
-      fetchingRef.current = false;
-      if (isMounted.current) setLoading(false);
-      if (isMounted.current) setRefreshing(false);
+      setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
-  // 🟠 Cập nhật trạng thái chính
-  const updateMainStatus = useCallback(async (bookingId: string, newStatus: string) => {
-    Alert.alert("Confirm Change", `Change status to "${newStatus}"?`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "OK",
-        onPress: async () => {
-          try {
-            const token = await AsyncStorage.getItem("accessToken");
-            const res = await fetch(
-              `https://wash-booking.onrender.com/api/v1/booking/status/${bookingId}`,
-              {
-                method: "PUT",
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ newStatus }),
-              }
-            );
-
-            const text = await res.text();
-            if (res.ok) {
-              Alert.alert("✅ Updated", `Status changed to ${newStatus}`);
-              if (isMounted.current) {
-                setTasks((prev) =>
-                  prev.map((t) =>
-                    t.bookingId === bookingId
-                      ? { ...t, bookingStatus: newStatus }
-                      : t
-                  )
-                );
-                setModalVisible(false);
-              }
-            } else {
-              const error = JSON.parse(text);
-              Alert.alert("❌ Failed", error.message || text);
-            }
-          } catch (err) {
-            console.error("Update error:", err);
-            Alert.alert("⚠️ Error", "Network error updating status");
-          }
-        },
-      },
-    ]);
-  }, [fetchTasks]);
-
-  // 🧭 Lifecycle mount/unmount
   useEffect(() => {
-    isMounted.current = true;
-    fetchTasks();
-
-    return () => {
-      isMounted.current = false;
-      fetchingRef.current = false;
-    };
-  }, [fetchTasks]);
-
-  // 🔁 Refresh handler
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
     fetchTasks();
   }, [fetchTasks]);
 
-  // 🌀 Loading state
-  if (loading)
+  /* ========== UPDATE STATUS ========== */
+  const updateStatus = async (newStatus: string) => {
+    if (!selectedTask) return;
+
+    try {
+      const token = await AsyncStorage.getItem("accessToken");
+
+      const res = await fetch(
+        `https://wash-booking.onrender.com/api/v1/bookings/${selectedTask.bookingId}/details/${selectedTask.detailId}/status`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            newStatus,
+            note: "",
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text);
+      }
+
+      Alert.alert("✅ Success", `Status updated to ${newStatus}`);
+
+      // cập nhật UI ngay
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.detailId === selectedTask.detailId
+            ? { ...t, currentStatus: newStatus }
+            : t
+        )
+      );
+
+      setModalVisible(false);
+    } catch (err: any) {
+      Alert.alert("❌ Failed", err.message || "Update failed");
+    }
+  };
+
+  /* ================== UI ================== */
+
+  if (loading) {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+      <View style={{ flex: 1, justifyContent: "center" }}>
         <ActivityIndicator size="large" color="#FCA311" />
       </View>
     );
+  }
 
-  // 🧱 Giao diện chính
   return (
     <View style={{ flex: 1, backgroundColor: "#fff" }}>
-      {/* Header */}
-      <View
+           <View
         style={{
           backgroundColor: "#FCA311",
           paddingVertical: 14,
@@ -218,7 +150,7 @@ export default function StaffTaskScreen() {
           paddingHorizontal: 15,
         }}
       >
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={() => router.push("/staff/dashboardstaff")}>
           <Ionicons name="arrow-back" size={24} color="#fff" />
         </TouchableOpacity>
         <Text
@@ -226,86 +158,57 @@ export default function StaffTaskScreen() {
             color: "#fff",
             fontSize: 20,
             fontWeight: "700",
-            textAlign: "center",
             flex: 1,
+            textAlign: "center",
             marginRight: 24,
           }}
         >
           My Tasks
         </Text>
       </View>
-
-      {/* Danh sách nhiệm vụ */}
       <ScrollView
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          <RefreshControl refreshing={refreshing} onRefresh={fetchTasks} />
         }
-        contentContainerStyle={{ padding: 16, paddingBottom: 120 }}
-        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ padding: 16 }}
       >
-        {tasks.length === 0 && (
-          <Text style={{ textAlign: "center", color: "#999", marginTop: 50 }}>
-            No active tasks.
-          </Text>
-        )}
-
         {tasks.map((task, i) => (
-          <Animated.View
+          <View
             key={i}
-            entering={FadeIn.delay(i * 80)}
             style={{
               backgroundColor: "#fff",
-              marginBottom: 12,
               padding: 16,
               borderRadius: 12,
-              shadowColor: "#000",
-              shadowOpacity: 0.1,
-              shadowRadius: 5,
+              marginBottom: 12,
               elevation: 3,
             }}
           >
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <Text style={{ fontSize: 16, fontWeight: "bold" }}>
-                #{task.bookingId?.slice(0, 6)}
+              <Text style={{ fontWeight: "bold" }}>
+                #{task.bookingId.slice(0, 6)}
               </Text>
               <View
                 style={{
-                  backgroundColor: getStatusColor(task.bookingStatus),
-                  paddingHorizontal: 12,
-                  paddingVertical: 4,
+                  backgroundColor: getStatusColor(task.currentStatus),
+                  paddingHorizontal: 10,
                   borderRadius: 8,
                 }}
               >
-                <Text style={{ color: "#fff", fontWeight: "600" }}>
-                  {task.bookingStatus}
-                </Text>
+                <Text style={{ color: "#fff" }}>{task.currentStatus}</Text>
               </View>
             </View>
 
-            {/* Thông tin khách hàng */}
-            <Text style={{ marginTop: 8, fontWeight: "600" }}>
+            <Text style={{ marginTop: 6, fontWeight: "600" }}>
               {task.customerName}
             </Text>
-            <Text>📞 {task.customerPhone}</Text>
-            <Text>📧 {task.customerEmail}</Text>
-
-            {/* Thông tin dịch vụ */}
             <Text>🛠 {task.serviceName}</Text>
-            <Text>⏱ {task.durationMinutes || 0} phút</Text>
-            <Text>💰 {task.totalAmount?.toLocaleString("vi-VN")}₫</Text>
-
-            {/* Thời gian đặt lịch */}
-            {task.bookingDatetime && (
-              <Text style={{ color: "#777", marginTop: 4 }}>
-                📅 {new Date(task.bookingDatetime).toLocaleString()}
-              </Text>
-            )}
+            <Text>🚗 {task.vehicleDescription}</Text>
+            <Text>
+              ⏱ {new Date(task.plannedStartTime).toLocaleTimeString()} -{" "}
+              {new Date(task.plannedEndTime).toLocaleTimeString()}
+            </Text>
 
             <TouchableOpacity
-              onPress={() => {
-                setSelectedBooking(task);
-                setModalVisible(true);
-              }}
               style={{
                 marginTop: 10,
                 backgroundColor: "#FCA311",
@@ -313,15 +216,20 @@ export default function StaffTaskScreen() {
                 borderRadius: 8,
                 alignItems: "center",
               }}
+              onPress={() => {
+                setSelectedTask(task);
+                setModalVisible(true);
+              }}
             >
-              <Text style={{ color: "#fff", fontWeight: "600" }}>Manage Status</Text>
+              <Text style={{ color: "#fff", fontWeight: "600" }}>
+                Manage Status
+              </Text>
             </TouchableOpacity>
-          </Animated.View>
+          </View>
         ))}
-
       </ScrollView>
 
-      {/* Modal chọn trạng thái */}
+      {/* ========== MODAL ========== */}
       <Modal visible={modalVisible} transparent animationType="fade">
         <View
           style={{
@@ -339,60 +247,34 @@ export default function StaffTaskScreen() {
               padding: 20,
             }}
           >
-            <Text
-              style={{
-                fontWeight: "bold",
-                fontSize: 18,
-                textAlign: "center",
-                marginBottom: 10,
-              }}
-            >
-              Change Booking Status
+            <Text style={{ fontWeight: "bold", fontSize: 18, marginBottom: 10 }}>
+              Change Status
             </Text>
 
-            {selectedBooking &&
-            statusTransitions[selectedBooking.bookingStatus]?.length > 0 ? (
-              statusTransitions[selectedBooking.bookingStatus].map((status) => (
+            {selectedTask &&
+              statusTransitions[selectedTask.currentStatus]?.map((s) => (
                 <TouchableOpacity
-                  key={status}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    marginVertical: 8,
-                  }}
-                  onPress={() =>
-                    updateMainStatus(selectedBooking.bookingId, status)
-                  }
+                  key={s}
+                  onPress={() => updateStatus(s)}
+                  style={{ paddingVertical: 8 }}
                 >
-                  <Ionicons
-                    name={
-                      selectedBooking.bookingStatus === status
-                        ? "radio-button-on"
-                        : "radio-button-off"
-                    }
-                    size={20}
-                    color={getStatusColor(status)}
-                  />
-                  <Text style={{ marginLeft: 8, fontSize: 16 }}>{status}</Text>
+                  <Text style={{ fontSize: 16, color: getStatusColor(s) }}>
+                    {s}
+                  </Text>
                 </TouchableOpacity>
-              ))
-            ) : (
-              <Text style={{ textAlign: "center", color: "#888", marginTop: 8 }}>
-                No valid transitions available.
-              </Text>
-            )}
+              ))}
 
             <TouchableOpacity
               onPress={() => setModalVisible(false)}
               style={{
-                backgroundColor: "#FCA311",
                 marginTop: 16,
+                backgroundColor: "#ccc",
                 padding: 10,
                 borderRadius: 8,
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: "#fff", fontWeight: "600" }}>Close</Text>
+              <Text>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
