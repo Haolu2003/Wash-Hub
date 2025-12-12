@@ -23,19 +23,15 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png", 
+      "favicon": "./assets/images/favicon.png",
       "indexPath": "index.html",
       "bundler": "metro",
-      // ⭐⭐⭐ BẠN THÊM BLOCK NÀY
       "config": {
         "googleMaps": {
           "apiKey": "AIzaSyAJDIWUtSLbGM-5b91KCIKcLhIC__JliyI"
         }
       }
-      // ⭐⭐⭐ HẾT BLOCK
-      
     },
-    
     "plugins": [
       "expo-router",
       [
@@ -49,7 +45,8 @@
             "backgroundColor": "#000000"
           }
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
